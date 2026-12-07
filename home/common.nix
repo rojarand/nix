@@ -19,6 +19,8 @@
     ripgrep
     tmux
     tree
+    # Swift's Tree-sitter grammar must be generated during parser installation.
+    tree-sitter
 
     # zsh integration, sourced by the activation scripts in ./default.nix.
     zsh-autosuggestions
