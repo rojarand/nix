@@ -73,3 +73,162 @@ hrdrm() {
   fi
   herdr workspace close "$1"
 }
+
+# ff: Convert a video with optional resizing, speed, progress bar and compression.
+ff() {
+  if [ "$#" -eq 0 ]; then
+    printf 'Usage: ff [options] <input-video>\nTry ff --help for details.\n' >&2
+    return 2
+  fi
+
+  local input='' format='' width='' height='' speed=1 progressbar=n compression='' fps=''
+  local option value filter audio_filter output base crf factor suffix='' flag duration
+  local -a command
+  while [ "$#" -gt 0 ]; do
+    option=$1
+    case $option in
+      -h|--help)
+        printf '%s\n' \
+          'Usage: ff [options] <input-video>' \
+          'Output is saved as <name>--<option>-<value>.<format> (default: mp4).' \
+          'Options are appended in the order supplied; without options: <name>--ff.mp4.' \
+          '  -o, --output FORMAT       Output format: mp4, mov, webm, or gif' \
+          '  -w, --width PIXELS        Resize to width, preserving aspect ratio' \
+          '  -H, --height PIXELS       Resize to height, preserving aspect ratio' \
+          '  -s, --speed MULTIPLIER   Playback speed from 0.25 to 4 (default: 1); audio follows' \
+          '  -P, --progressbar [y|n]  Add a bottom track with a translucent red fill' \
+          '  -p, --compression 0-100  Encoding strength: 0 = best quality, 100 = smallest file' \
+          '  -f, --fps FPS            Output frames per second (not a quality percentage)' \
+          '  -h, --help               Show this help' \
+          'Example: ff -o gif -s 2 -w 480 --progressbar video.mp4'
+        return 0
+        ;;
+      -P|--progressbar)
+        progressbar=y
+        suffix="${suffix}--progressbar"
+        if [ "$#" -gt 1 ]; then
+          case $2 in
+            y|n)
+              progressbar=$2
+              suffix="${suffix}-$2"
+              shift
+              ;;
+          esac
+        fi
+        shift
+        ;;
+      -o|--output|-w|--width|-H|--height|-s|--speed|-p|--compression|-f|--fps)
+        if [ "$#" -lt 2 ] || [ -z "$2" ]; then
+          printf 'ff: %s requires a value\n' "$option" >&2
+          return 2
+        fi
+        value=$2
+        case $option in
+          -o|--output) format=$value; flag=o ;;
+          -w|--width) width=$value; flag=w ;;
+          -H|--height) height=$value; flag=H ;;
+          -s|--speed) speed=$value; flag=s ;;
+          -p|--compression) compression=$value; flag=p ;;
+          -f|--fps) fps=$value; flag=f ;;
+        esac
+        suffix="${suffix}--${flag}-${value}"
+        shift 2
+        ;;
+      -*) printf 'ff: unknown option: %s\n' "$option" >&2; return 2 ;;
+      *)
+        if [ -n "$input" ]; then
+          printf 'ff: expected exactly one input video\n' >&2
+          return 2
+        fi
+        input=$option
+        shift
+        ;;
+    esac
+  done
+
+  if [ -z "$input" ] || [ ! -f "$input" ]; then
+    printf 'ff: input video is required and must exist\n' >&2
+    return 2
+  fi
+  if [ -n "$width" ] && [ -n "$height" ]; then
+    printf 'ff: specify width or height, not both\n' >&2
+    return 2
+  fi
+  for value in "$width" "$height" "$fps"; do
+    if [ -n "$value" ] && { ! [[ $value =~ ^[0-9]+$ ]] || [ "$value" -eq 0 ]; }; then
+      printf 'ff: dimensions and FPS must be positive integers\n' >&2
+      return 2
+    fi
+  done
+  if ! [[ $speed =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)$ ]] ||
+    ! awk -v n="$speed" 'BEGIN { exit !(n >= 0.25 && n <= 4) }'; then
+    printf 'ff: speed must be between 0.25 and 4\n' >&2
+    return 2
+  fi
+  if [ -n "$compression" ] && { ! [[ $compression =~ ^[0-9]+$ ]] || [ "$compression" -gt 100 ]; }; then
+    printf 'ff: compression must be an integer from 0 to 100\n' >&2
+    return 2
+  fi
+  format=${format:-mp4}
+  case $format in
+    mp4|mov|webm|gif) ;;
+    *) printf 'ff: supported formats: mp4, mov, webm, gif\n' >&2; return 2 ;;
+  esac
+  if [ "$format" = gif ] && [ -n "$compression" ]; then
+    printf 'ff: compression is not supported for GIF; use --width or --fps instead\n' >&2
+    return 2
+  fi
+
+  base=${input%.*}
+  [ "$base" = "$input" ] && base=$input
+  output="${base}${suffix:---ff}.${format}"
+  if [ "$output" = "$input" ]; then
+    printf 'ff: output would overwrite the input\n' >&2
+    return 2
+  fi
+  filter="setpts=(PTS-STARTPTS)/$speed"
+  [ -n "$width" ] && filter="$filter,scale=$width:-2"
+  [ -n "$height" ] && filter="$filter,scale=-2:$height"
+  [ -n "$fps" ] && filter="$filter,fps=$fps"
+  command=(ffmpeg -hide_banner -i "$input" -map 0:v:0 -map '0:a?')
+  if [ "$progressbar" = y ]; then
+    duration=$(ffprobe -v error -select_streams v:0 -show_entries stream=duration -of default=noprint_wrappers=1:nokey=1 "$input")
+    if ! [[ $duration =~ ^[0-9]+([.][0-9]+)?$ ]]; then
+      duration=$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$input")
+    fi
+    if ! [[ $duration =~ ^[0-9]+([.][0-9]+)?$ ]] ||
+      ! awk -v n="$duration" 'BEGIN { exit !(n > 0) }'; then
+      printf 'ff: cannot determine video duration for progress bar\n' >&2
+      return 2
+    fi
+    duration=$(awk -v d="$duration" -v s="$speed" 'BEGIN { printf "%.6f", d / s }')
+    # Dark track stays visible on light footage; the red fill advances over it.
+    command=(ffmpeg -hide_banner -i "$input" -map '0:a?' -filter_complex "[0:v:0]${filter},drawbox=x=0:y=ih-8:w=iw:h=8:color=black@0.45:t=fill,split[base][bar];[bar]format=rgba,geq=r=255:g=0:b=0:a='if(gte(Y,H-8)*lt(X,W*min(T/$duration,1)),210,0)'[stripe];[base][stripe]overlay=shortest=1[v]" -map '[v]')
+  else
+    command+=(-vf "$filter")
+  fi
+  if [ "$format" != gif ]; then
+    audio_filter=''
+    factor=$speed
+    while awk -v n="$factor" 'BEGIN { exit !(n > 2) }'; do
+      audio_filter="${audio_filter}atempo=2,"
+      factor=$(awk -v n="$factor" 'BEGIN { print n / 2 }')
+    done
+    while awk -v n="$factor" 'BEGIN { exit !(n < 0.5) }'; do
+      audio_filter="${audio_filter}atempo=0.5,"
+      factor=$(awk -v n="$factor" 'BEGIN { print n * 2 }')
+    done
+    audio_filter="${audio_filter}atempo=$factor"
+    command+=(-af "$audio_filter")
+    crf=23
+    [ -n "$compression" ] && crf=$(awk -v n="$compression" 'BEGIN { printf "%.0f", 18 + n * 0.22 }')
+    case $format in
+      mp4|mov) command+=(-c:v libx264 -crf "$crf" -pix_fmt yuv420p -c:a aac) ;;
+      webm) command+=(-c:v libvpx-vp9 -b:v 0 -crf "$crf" -c:a libopus) ;;
+    esac
+  else
+    command+=(-an -loop 0)
+  fi
+  command+=("$output")
+  "${command[@]}"
+}

@@ -10,7 +10,13 @@
 {
   home.packages = with pkgs; [
     # Terminal / CLI tools.
-    ffmpeg
+    # drawtext needs these libraries; keep them explicit for the ff countdown.
+    (ffmpeg.override {
+      withFontconfig = true;
+      withFreetype = true;
+      withFribidi = true;
+      withHarfbuzz = true;
+    })
     git
     herdr
     htop
