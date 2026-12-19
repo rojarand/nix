@@ -1,10 +1,46 @@
-Once basic files are set run only once:
+## Installation
+
+This repository uses [Nix](https://nixos.org/) flakes, `nix-darwin` for macOS,
+and [Home Manager](https://github.com/nix-community/home-manager) for user
+configuration. The rebuild scripts can install Nix for you with the
+[Determinate Nix Installer](https://github.com/DeterminateSystems/nix-installer)
+when it is missing.
+
+Install the repository and run the script for your platform:
+
+### macOS
 
 ```bash
-sudo nix run nix-darwin -- switch --flake ~/.dotfiles 
+git clone <repository-url> ~/.dotfiles
+cd ~/.dotfiles
+./rebuild.sh
 ```
 
-After that run `./rebuild.sh`
+### Linux
+
+```bash
+git clone <repository-url> ~/.dotfiles
+cd ~/.dotfiles
+./rebuild-linux.sh
+```
+
+If Nix is not installed or is not in `PATH`, the script asks whether to run:
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf -L https://install.determinate.systems/nix | sh -s -- install
+```
+
+The installer may ask for your password and may require a new terminal or a
+shell profile reload. You can also install Nix manually first, then rerun the
+appropriate rebuild script. Do not run either rebuild script with `sudo`.
+
+## macOS
+
+After the initial setup, run:
+
+```bash
+./rebuild.sh
+```
 
 Check the nix config:
 ```bash
