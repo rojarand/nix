@@ -223,6 +223,8 @@ EOF
     enable = true;
     settings = {
       core.editor = "nvim";
+      user.name = "Robert Andrzejczyk";
+      user.email = "robert.andrzejczyk@gmail.com";
     };
   };
 
