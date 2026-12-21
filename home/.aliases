@@ -81,8 +81,8 @@ ff() {
     return 2
   fi
 
-  local input='' format='' width='' height='' speed=1 progressbar=n compression='' fps=''
-  local option value filter audio_filter output base crf factor suffix='' flag duration
+  local input='' format='' width='' height='' speed=1 progressbar=n compression='' fps='' start='' end=''
+  local option value filter audio_filter output base crf factor suffix='' flag duration trim_duration
   local -a command
   while [ "$#" -gt 0 ]; do
     option=$1
@@ -99,8 +99,10 @@ ff() {
           '  -P, --progressbar [y|n]  Add a bottom track with a translucent red fill' \
           '  -p, --compression 0-100  Encoding strength: 0 = best quality, 100 = smallest file' \
           '  -f, --fps FPS            Output frames per second (not a quality percentage)' \
+          '  -S, --start SECONDS      Start at this timestamp (fractional seconds allowed)' \
+          '  -E, --end SECONDS        Stop at this timestamp (fractional seconds allowed)' \
           '  -h, --help               Show this help' \
-          'Example: ff -o gif -s 2 -w 480 --progressbar video.mp4'
+          'Example: ff -o gif -s 2 -w 480 --start 12.5 --end 30 video.mp4'
         return 0
         ;;
       -P|--progressbar)
@@ -117,7 +119,7 @@ ff() {
         fi
         shift
         ;;
-      -o|--output|-w|--width|-H|--height|-s|--speed|-p|--compression|-f|--fps)
+      -o|--output|-w|--width|-H|--height|-s|--speed|-p|--compression|-f|--fps|-S|--start|-E|--end)
         if [ "$#" -lt 2 ] || [ -z "$2" ]; then
           printf 'ff: %s requires a value\n' "$option" >&2
           return 2
@@ -130,6 +132,8 @@ ff() {
           -s|--speed) speed=$value; flag=s ;;
           -p|--compression) compression=$value; flag=p ;;
           -f|--fps) fps=$value; flag=f ;;
+          -S|--start) start=$value; flag=start ;;
+          -E|--end) end=$value; flag=end ;;
         esac
         suffix="${suffix}--${flag}-${value}"
         shift 2
@@ -169,6 +173,17 @@ ff() {
     printf 'ff: compression must be an integer from 0 to 100\n' >&2
     return 2
   fi
+  for value in "$start" "$end"; do
+    if [ -n "$value" ] && ! [[ $value =~ ^([0-9]+([.][0-9]*)?|[.][0-9]+)$ ]]; then
+      printf 'ff: start and end must be non-negative seconds\n' >&2
+      return 2
+    fi
+  done
+  if [ -n "$start" ] && [ -n "$end" ] &&
+    ! awk -v start="$start" -v end="$end" 'BEGIN { exit !(end > start) }'; then
+    printf 'ff: end must be greater than start\n' >&2
+    return 2
+  fi
   format=${format:-mp4}
   case $format in
     mp4|mov|webm|gif) ;;
@@ -190,7 +205,15 @@ ff() {
   [ -n "$width" ] && filter="$filter,scale=$width:-2"
   [ -n "$height" ] && filter="$filter,scale=-2:$height"
   [ -n "$fps" ] && filter="$filter,fps=$fps"
-  command=(ffmpeg -hide_banner -i "$input" -map 0:v:0 -map '0:a?')
+  command=(ffmpeg -hide_banner)
+  [ -n "$start" ] && command+=(-ss "$start")
+  if [ -n "$start" ] && [ -n "$end" ]; then
+    trim_duration=$(awk -v start="$start" -v end="$end" 'BEGIN { printf "%.6f", end - start }')
+  elif [ -n "$end" ]; then
+    trim_duration=$end
+  fi
+  command+=(-i "$input" -map 0:v:0 -map '0:a?')
+  [ -n "$trim_duration" ] && command+=(-t "$trim_duration")
   if [ "$progressbar" = y ]; then
     duration=$(ffprobe -v error -select_streams v:0 -show_entries stream=duration -of default=noprint_wrappers=1:nokey=1 "$input")
     if ! [[ $duration =~ ^[0-9]+([.][0-9]+)?$ ]]; then
@@ -201,9 +224,17 @@ ff() {
       printf 'ff: cannot determine video duration for progress bar\n' >&2
       return 2
     fi
+    if [ -n "$start" ]; then
+      duration=$(awk -v d="$duration" -v s="$start" 'BEGIN { printf "%.6f", d - s }')
+    fi
+    [ -n "$end" ] && duration=$(awk -v d="$duration" -v e="$end" 'BEGIN { if (e < d) d=e; printf "%.6f", d }')
     duration=$(awk -v d="$duration" -v s="$speed" 'BEGIN { printf "%.6f", d / s }')
     # Dark track stays visible on light footage; the red fill advances over it.
-    command=(ffmpeg -hide_banner -i "$input" -map '0:a?' -filter_complex "[0:v:0]${filter},drawbox=x=0:y=ih-8:w=iw:h=8:color=black@0.45:t=fill,split[base][bar];[bar]format=rgba,geq=r=255:g=0:b=0:a='if(gte(Y,H-8)*lt(X,W*min(T/$duration,1)),210,0)'[stripe];[base][stripe]overlay=shortest=1[v]" -map '[v]')
+    command=(ffmpeg -hide_banner)
+    [ -n "$start" ] && command+=(-ss "$start")
+    command+=(-i "$input" -map '0:a?')
+    [ -n "$trim_duration" ] && command+=(-t "$trim_duration")
+    command+=(-filter_complex "[0:v:0]${filter},drawbox=x=0:y=ih-8:w=iw:h=8:color=black@0.45:t=fill,split[base][bar];[bar]format=rgba,geq=r=255:g=0:b=0:a='if(gte(Y,H-8)*lt(X,W*min(T/$duration,1)),210,0)'[stripe];[base][stripe]overlay=shortest=1[v]" -map '[v]')
   else
     command+=(-vf "$filter")
   fi
