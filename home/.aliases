@@ -1,5 +1,8 @@
 # Shell shortcuts. Source this file in your shell to use them.
 
+# md: Render a Markdown file in the pager at terminal width. Example: md README.md
+alias md='glow -p -w "$(tput cols)"'
+
 # gst: Show status. Example: gst
 alias gst='git status'
 
