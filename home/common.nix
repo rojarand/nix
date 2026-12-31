@@ -18,6 +18,7 @@
       withHarfbuzz = true;
     })
     git
+    glow
     herdr
     htop
     jq
