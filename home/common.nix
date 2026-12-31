@@ -26,6 +26,7 @@
     # generation (e.g. swift). Without it nvim errors on startup with
     # "Node JS not found: `node` is not executable!".
     nodejs
+    restic
     ripgrep
     tmux
     tree
